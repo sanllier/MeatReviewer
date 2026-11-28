@@ -519,7 +519,7 @@ table.snippet tr.is-target td { background: var(--diff-selected-bg); }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; height: var(--dock-h);
   /* Terminal redraws must not invalidate the layout of the (potentially huge) diff page. */
   contain: layout size style;
-  display: flex; flex-direction: column; background: #0d1117; color: #e6edf3;
+  display: flex; flex-direction: column; background: var(--bgColor-default); color: var(--fgColor-default);
   border-top: 1px solid var(--borderColor-default); box-shadow: 0 -6px 16px rgba(1, 4, 9, 0.18);
 }
 .dock-resizer { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 1; }
@@ -527,20 +527,20 @@ table.snippet tr.is-target td { background: var(--diff-selected-bg); }
 body.is-resizing-dock { cursor: ns-resize; user-select: none; }
 .dock-header {
   display: flex; align-items: center; gap: 8px; flex: none; height: 32px; padding: 0 16px 0 8px;
-  font-size: 12px; line-height: 18px; background: #151b23; border-bottom: 1px solid #3d444d; user-select: none;
+  font-size: 12px; line-height: 18px; background: var(--bgColor-muted); border-bottom: 1px solid var(--borderColor-default); user-select: none;
 }
-.dock .btn-octicon { color: #9198a1; }
-.dock .btn-octicon:hover { color: #e6edf3; background: rgba(101, 108, 118, 0.2); }
 .dock-title { font-weight: 600; }
-.dock-status { display: inline-flex; align-items: center; gap: 6px; color: #9198a1; }
-.dock-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #656c76; }
-.dock-status.is-live::before { background: #3fb950; }
-.dock-hint { color: #9198a1; font-family: var(--fontStack-monospace); }
+.dock-status { display: inline-flex; align-items: center; gap: 6px; color: var(--fgColor-muted); }
+.dock-status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--fgColor-muted); }
+.dock-status.is-live::before { background: var(--fgColor-success); }
+.dock-hint { color: var(--fgColor-muted); font-family: var(--fontStack-monospace); }
 .dock-body { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 6px 8px; }
 .dock.is-collapsed .dock-body { display: none; }
-.dock-empty { padding: 12px 8px; font-size: 13px; color: #9198a1; }
-.dock-empty code { margin-left: 4px; padding: 2px 6px; color: #e6edf3; background: rgba(101, 108, 118, 0.2); border-radius: 6px; }
+.dock-empty { padding: 12px 8px; font-size: 13px; color: var(--fgColor-muted); }
+.dock-empty code { margin-left: 4px; padding: 2px 6px; color: var(--fgColor-default); background: var(--bgColor-neutral-muted); border-radius: 6px; }
 #term .xterm { padding: 0; }
+/* xterm paints its own viewport background; keep it transparent over the page colour. */
+#term .xterm .xterm-viewport { background-color: transparent !important; }
 
 @media (max-width: 1011px) {
   .file-tree { display: none; }

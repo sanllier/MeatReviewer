@@ -1194,9 +1194,31 @@
     fitTerm();
   }
 
+  // GitHub's terminal palettes; the background stays transparent over the page colour.
+  function termTheme() {
+    const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+    const css = getComputedStyle(document.documentElement);
+    const fg = css.getPropertyValue('--fgColor-default').trim();
+    const common = {
+      background: 'rgba(0, 0, 0, 0)', foreground: fg, cursor: fg,
+      cursorAccent: css.getPropertyValue('--bgColor-default').trim(),
+      selectionBackground: dark ? 'rgba(56, 139, 253, 0.4)' : 'rgba(9, 105, 218, 0.2)',
+    };
+    return dark
+      ? {
+        ...common,
+        black: '#484f58', red: '#ff7b72', green: '#3fb950', yellow: '#d29922', blue: '#58a6ff', magenta: '#bc8cff', cyan: '#39c5cf', white: '#b1bac4',
+        brightBlack: '#6e7681', brightRed: '#ffa198', brightGreen: '#56d364', brightYellow: '#e3b341', brightBlue: '#79c0ff', brightMagenta: '#d2a8ff', brightCyan: '#56d4dd', brightWhite: '#ffffff',
+      }
+      : {
+        ...common,
+        black: '#24292f', red: '#cf222e', green: '#116329', yellow: '#4d2d00', blue: '#0969da', magenta: '#8250df', cyan: '#1b7c83', white: '#6e7781',
+        brightBlack: '#57606a', brightRed: '#a40e26', brightGreen: '#1a7f37', brightYellow: '#633c01', brightBlue: '#218bff', brightMagenta: '#a475f9', brightCyan: '#3192aa', brightWhite: '#8c959f',
+      };
+  }
+
   function ensureTerm() {
     if (dock.term || !window.Terminal) return dock.term;
-    // Always dark: Claude Code's TUI colours assume a dark terminal like the one it normally runs in.
     dock.term = new window.Terminal({
       cols: 80,
       rows: 24,
@@ -1205,10 +1227,13 @@
       scrollback: 10000,
       cursorBlink: true,
       allowProposedApi: true,
-      theme: {
-        background: '#0d1117', foreground: '#e6edf3', cursor: '#e6edf3', cursorAccent: '#0d1117',
-        selectionBackground: 'rgba(56, 139, 253, 0.4)',
-      },
+      // Transparent: the panel behind it paints the page background, so both are the exact same colour
+      // (a WebGL canvas would otherwise render its own background outside the browser's colour management).
+      allowTransparency: true,
+      theme: termTheme(),
+    });
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      dock.term.options.theme = termTheme();
     });
     dock.term.open($('#term'));
     // GPU renderer: far cheaper than DOM rows for a big, constantly redrawn TUI. Falls back to DOM.
