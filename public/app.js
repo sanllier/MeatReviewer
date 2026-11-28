@@ -13,6 +13,7 @@
     base: params.get('base') || '',
     ctx: Number(params.get('ctx') || 3),
     view: localStorage.getItem('mr.view') === 'split' ? 'split' : 'unified',
+    files: localStorage.getItem('mr.files') === 'all' ? 'all' : 'changed', // tree: diff only, or the whole directory
     filter: '',
   };
 
@@ -33,6 +34,13 @@
   let deferred = false;
   let knownClaudeComments = null;
   let unseen = 0;
+  // "All files" mode: the tree lists the whole working directory and the page shows one selected file.
+  let allFiles = null; // { files: [path], hash }
+  let selectedPath = null;
+  const browse = new Map(); // path -> { ver, loading, lines, binary, tooLarge, error, file }
+  const dirOpenAll = new Map(); // dir path -> explicit open/closed choice in All files mode
+  let hotDirs = new Set(); // dirs holding changes or conversations: open by default in All files mode
+  let unreadPaths = new Map(); // path -> Claude replies not seen yet
 
   // ---------- octicons ----------
 
@@ -124,7 +132,7 @@
     setTimeout(() => el.remove(), kind === 'error' ? 8000 : 5000);
   }
 
-  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
   function relTime(iso) {
     if (!iso) return '';
@@ -271,6 +279,70 @@
   }
 
   const isViewed = (file) => Object.hasOwn(viewedMap(), viewedKey(file));
+
+  // Claude's replies already seen in this browser (on screen while the tab was visible), by comment id.
+  // On the first visit everything that exists counts as seen; only replies arriving afterwards get a dot.
+  const seenStorageKey = () => `mr.seen.v1:${diff.root}`;
+  let seenReplies = null;
+  const claudeCommentIds = () => state.threads.flatMap((t) => t.comments.filter((c) => c.author === 'claude').map((c) => c.id));
+
+  function seenSet() {
+    if (!seenReplies) {
+      try {
+        const raw = localStorage.getItem(seenStorageKey());
+        seenReplies = raw ? new Set(JSON.parse(raw)) : null;
+      } catch {
+        seenReplies = null;
+      }
+      if (!seenReplies) {
+        seenReplies = new Set(claudeCommentIds());
+        saveSeen();
+      }
+    }
+    return seenReplies;
+  }
+
+  function saveSeen() {
+    const live = new Set(claudeCommentIds());
+    localStorage.setItem(seenStorageKey(), JSON.stringify([...seenReplies].filter((id) => live.has(id))));
+  }
+
+  function unreadByPath() {
+    const seen = seenSet();
+    const map = new Map();
+    for (const t of state.threads) {
+      if (t.status === 'resolved') continue;
+      const n = t.comments.filter((c) => c.author === 'claude' && !seen.has(c.id)).length;
+      if (n) map.set(t.path, (map.get(t.path) || 0) + n);
+    }
+    return map;
+  }
+
+  const readObserver = new IntersectionObserver((entries) => {
+    if (document.hidden) return; // re-observed when the tab becomes visible
+    let changed = false;
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      readObserver.unobserve(entry.target);
+      const id = entry.target.id.slice('comment-'.length);
+      if (!seenSet().has(id)) {
+        seenSet().add(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      saveSeen();
+      renderTree();
+    }
+  }, { threshold: 0.5 });
+
+  function observeUnread() {
+    readObserver.disconnect();
+    const seen = seenSet();
+    for (const el of document.querySelectorAll('#files .review-comment.author-claude')) {
+      if (!seen.has(el.id.slice('comment-'.length))) readObserver.observe(el);
+    }
+  }
   const lineCount = (file) => file.hunks.reduce((n, hk) => n + hk.lines.length, 0);
   const isLarge = (file) => lineCount(file) > LARGE_DIFF_LINES && !forcedLarge.has(file.path);
   const matchesFilter = (file) => !ui.filter || file.path.toLowerCase().includes(ui.filter.toLowerCase());
@@ -280,11 +352,64 @@
     return isViewed(file);
   }
 
+  const isAllMode = () => ui.files === 'all';
+  const diffFileAt = (path) => diff.files.find((f) => f.path === path) || null;
+  const cardKeyFor = (path) => (diffFileAt(path) || (isAllMode() && path === selectedPath) ? path : OTHER_KEY);
+
+  // What a card shows for a path: its diff when it changed, otherwise (All files mode) its whole current content.
+  function fileForPath(path) {
+    const changed = diffFileAt(path);
+    if (changed) return changed;
+    if (!isAllMode() || path !== selectedPath) return null;
+    if (!browse.has(path)) loadBrowse(path);
+    const b = browse.get(path);
+    if (!b.file) {
+      const lines = b.lines || [];
+      b.file = {
+        path, oldPath: path, status: 'unchanged', unchanged: true, id: `view-${b.ver}`, contentKey: null,
+        additions: 0, deletions: 0, binary: !!b.binary, tooLarge: !!b.tooLarge, loading: !!b.loading, error: b.error || null,
+        lineCount: lines.length,
+        hunks: lines.length ? [{
+          oldStart: 1, oldLines: lines.length, newStart: 1, newLines: lines.length, section: '',
+          lines: lines.map((text, i) => ({ t: ' ', o: i + 1, n: i + 1, s: text })),
+        }] : [],
+      };
+    }
+    return b.file;
+  }
+
+  async function loadBrowse(path) {
+    const ver = (browse.get(path)?.ver || 0) + 1;
+    if (!browse.has(path)) browse.set(path, { ver, loading: true });
+    let entry;
+    try {
+      const data = await api('GET', `/api/file?path=${encodeURIComponent(path)}`);
+      entry = { ver, lines: data.lines, binary: !!data.binary, tooLarge: !!data.tooLarge };
+    } catch (err) {
+      entry = { ver, error: err.message };
+    }
+    if (path !== selectedPath) return;
+    browse.set(path, entry);
+    renderAll({ force: true });
+  }
+
+  function selectFile(path) {
+    selectedPath = path;
+    localStorage.setItem(`mr.selected:${diff.root}`, path);
+    for (const key of [...browse.keys()]) browse.delete(key);
+    const parts = path.split('/');
+    for (let i = 1; i < parts.length; i++) dirOpenAll.set(parts.slice(0, i).join('/'), true);
+    if (isAllMode()) {
+      renderAll({ force: true });
+      window.scrollTo({ top: 0 });
+    }
+  }
+
   function editorCardKey(ed) {
     if (ed.kind === 'new') return ed.path;
     const thread = state.threads.find((t) => t.id === ed.threadId);
     if (!thread) return null;
-    return diff.files.some((f) => f.path === thread.path) ? thread.path : OTHER_KEY;
+    return cardKeyFor(thread.path);
   }
 
   function editorsForCard(key) {
@@ -346,45 +471,76 @@
     return wrap;
   }
 
+  function isDirOpen(dir) {
+    if (ui.filter) return true;
+    if (!isAllMode()) return !collapsedDirs.has(dir.path);
+    return dirOpenAll.has(dir.path) ? dirOpenAll.get(dir.path) : hotDirs.has(dir.path);
+  }
+
   function renderTreeNode(node, depth, byPath) {
     const items = [];
     for (const dir of [...node.dirs.values()].sort(byName)) {
-      const children = renderTreeNode(dir, depth + 1, byPath);
-      if (!children.length) continue;
-      const open = !collapsedDirs.has(dir.path) || !!ui.filter;
+      const open = isDirOpen(dir);
+      // Closed folders are not built at all: the whole directory can hold many thousands of files.
+      let children = null;
+      if (ui.filter) {
+        children = renderTreeNode(dir, depth + 1, byPath);
+        if (!children.length) continue;
+      } else if (open) {
+        children = renderTreeNode(dir, depth + 1, byPath);
+      }
       items.push(h('li', { class: 'tree-item', role: 'treeitem', 'aria-expanded': String(open) },
         h('div', { class: 'tree-row', style: `--depth:${depth}`, dataset: { action: 'toggle-dir', dir: dir.path }, title: dir.path },
           h('span', { class: 'tree-chevron' }, icon(open ? 'chevron-down' : 'chevron-right')),
           h('span', { class: 'tree-icon dir' }, icon('file-directory-fill')),
-          h('span', { class: 'tree-label' }, dir.name)),
+          h('span', { class: 'tree-label' }, dir.name),
+          !open && [...unreadPaths.keys()].some((p) => p.startsWith(`${dir.path}/`))
+            && h('span', { class: 'tree-unread', title: 'Unread replies from Claude inside' })),
         open && h('ul', { class: 'tree-group', role: 'group', style: `--depth:${depth}` }, children)));
     }
     const files = node.files.filter(matchesFilter)
       .sort((a, b) => cmp(fileName(a), fileName(b)));
     for (const file of files) {
       const open = (byPath.get(file.path) || []).filter((t) => t.status !== 'resolved').length;
-      const viewed = isViewed(file);
+      const viewed = !file.unchanged && isViewed(file);
+      const active = isAllMode() ? file.path === selectedPath : file.path === activePath;
       items.push(h('li', { class: 'tree-item', role: 'treeitem' },
         h('a', {
-          class: `tree-row tree-file${file.path === activePath ? ' active' : ''}${viewed ? ' viewed' : ''}`,
-          style: `--depth:${depth}`, href: `#file-${file.id}`, title: file.path,
+          class: `tree-row tree-file${active ? ' active' : ''}${viewed ? ' viewed' : ''}${file.unchanged ? ' unchanged' : ''}`,
+          style: `--depth:${depth}`, href: file.unchanged ? '#' : `#file-${file.id}`, title: file.path,
           dataset: { action: 'jump', path: file.path },
         },
         h('span', { class: 'tree-chevron' }),
         h('span', { class: 'tree-icon' }, icon('file')),
         h('span', { class: 'tree-label' }, fileName(file)),
+        unreadPaths.has(file.path) && h('span', { class: 'tree-unread', title: plural(unreadPaths.get(file.path), 'unread reply from Claude', 'unread replies from Claude') }),
         open > 0 && h('span', { class: 'tree-comments', title: `${plural(open, 'open conversation')}` }, icon('comment'), open),
         viewed && h('span', { class: 'tree-viewed', title: 'Viewed' }, icon('check')),
-        statusIcon(file))));
+        !file.unchanged && statusIcon(file))));
     }
     return items;
   }
 
+  // All files mode: every file of the directory; changed ones keep their diff entry (status, viewed mark).
+  function treeEntries() {
+    if (!isAllMode() || !allFiles) return diff.files;
+    const known = new Set(diff.files.flatMap((f) => [f.path, f.oldPath]));
+    return [...diff.files, ...allFiles.files.filter((p) => !known.has(p)).map((p) => ({ path: p, unchanged: true }))];
+  }
+
   function renderTree() {
     const byPath = threadsByPath();
-    const tree = buildTree(diff.files);
-    orderedFiles = treeOrder(tree);
+    const diffTree = buildTree(diff.files);
+    orderedFiles = treeOrder(diffTree);
+    const tree = isAllMode() ? buildTree(treeEntries()) : diffTree;
+    unreadPaths = unreadByPath();
+    hotDirs = new Set();
+    for (const p of [...diff.files.map((f) => f.path), ...byPath.keys()]) {
+      const parts = p.split('/');
+      for (let i = 1; i < parts.length; i++) hotDirs.add(parts.slice(0, i).join('/'));
+    }
     $('#tree').replaceChildren(...renderTreeNode(tree, 0, byPath));
+    $('#tree-filter').placeholder = isAllMode() ? 'Filter files' : 'Filter changed files';
     const note = $('#tree-note');
     note.replaceChildren(...(diff.skipped.length
       ? [`Skipped ${plural(diff.skipped.length, 'untracked file')}:`, ...diff.skipped.slice(0, 10).map((s) => h('div', null, s.path))]
@@ -577,7 +733,7 @@
     return st;
   }
 
-  const canExpand = (file) => !file.binary && file.status !== 'deleted' && Number.isInteger(file.lineCount) && file.hunks.length > 0;
+  const canExpand = (file) => !file.unchanged && !file.binary && file.status !== 'deleted' && Number.isInteger(file.lineCount) && file.hunks.length > 0;
 
   // Unchanged new-side ranges hidden before each hunk and after the last one.
   function gapsOf(file) {
@@ -734,6 +890,23 @@
       h('colgroup', null, h('col', { class: 'col-num' }), h('col'), h('col', { class: 'col-num' }), h('col')), tbody);
   }
 
+  // A whole unchanged file (All files mode): one line-number column, comments on any line.
+  function browseTable(ctx, items) {
+    const tbody = h('tbody');
+    for (const { ln } of items) {
+      if (!ln) continue;
+      const selected = isSelected(ctx, 'new', ln.n);
+      tbody.append(h('tr', { class: 'blob-line' }, numCell(ln.n, 'context', selected), codeCell(ctx, ln, 'new', ln.n, 'context', selected)));
+      const a = take(ctx, `new:${ln.n}`);
+      const b = take(ctx, `old:${ln.o}`);
+      const found = { threads: [...a.threads, ...b.threads], editors: [...a.editors, ...b.editors] };
+      if (found.threads.length || found.editors.length) {
+        tbody.append(h('tr', { class: 'inline-comments' }, h('td', { class: 'line-comments', colspan: 2 }, attachments(found))));
+      }
+    }
+    return h('table', { class: 'diff-table unified browse' }, h('colgroup', null, h('col', { class: 'col-num' }), h('col')), tbody);
+  }
+
   async function ensureLines(file) {
     const st = expandState(file);
     if (!st.lines) st.lines = (await api('GET', `/api/file?path=${encodeURIComponent(file.path)}`)).lines;
@@ -797,39 +970,44 @@
         class: 'btn-octicon file-expand', dataset: { action: 'expand-file' },
         title: isFullyExpanded(file) ? 'Collapse expanded lines' : 'Expand all lines',
       }, icon(isFullyExpanded(file) ? 'fold' : 'unfold')),
-      h('span', { class: 'file-changes' }, file.additions + file.deletions),
-      diffstat(file.additions, file.deletions),
+      !file.unchanged && h('span', { class: 'file-changes' }, file.additions + file.deletions),
+      !file.unchanged && diffstat(file.additions, file.deletions),
       h('span', { class: 'file-info' },
         h('a', { class: 'file-path', href: `#file-${file.id}`, title: file.path },
           file.status === 'renamed' && file.oldPath !== file.path ? `${file.oldPath} → ${file.path}` : file.path),
         h('button', { class: 'btn-octicon copy', dataset: { action: 'copy-path' }, title: 'Copy file path' }, icon('copy'))),
-      file.status !== 'modified' && h('span', { class: `Label Label--${file.status}` }, STATUS[file.status][1]),
+      file.status !== 'modified' && STATUS[file.status] && h('span', { class: `Label Label--${file.status}` }, STATUS[file.status][1]),
       h('span', { class: 'spacer' }),
       openThreads > 0 && h('span', { class: 'file-comments', title: plural(openThreads, 'open conversation') }, icon('comment'), openThreads),
-      h('label', { class: `viewed-toggle${viewed ? ' is-viewed' : ''}` },
+      !file.unchanged && h('label', { class: `viewed-toggle${viewed ? ' is-viewed' : ''}` },
         h('input', { type: 'checkbox', dataset: { action: 'viewed' }, checked: viewed }), 'Viewed'));
 
     const card = h('section', {
       class: `file${collapsedNow ? ' is-collapsed' : ''}`, dataset: { path: file.path }, id: `file-${file.id}`,
-      hidden: !matchesFilter(file),
+      hidden: !isAllMode() && !matchesFilter(file),
     }, h('div', { class: 'file-header-sticky' }, header));
     if (collapsedNow) return card;
 
     const ctx = lineCtx(file, threads);
     let body;
-    if (file.binary) {
+    if (file.unchanged && (file.loading || file.error || file.tooLarge)) {
+      body = h('div', { class: 'file-note' }, file.loading ? 'Loading…' : file.error || 'File is too large to show.');
+    } else if (file.binary) {
       body = h('div', { class: 'file-note' }, 'Binary file not shown.');
+    } else if (!file.hunks.length && file.unchanged) {
+      body = h('div', { class: 'file-note' }, 'Empty file.');
     } else if (!file.hunks.length) {
       body = h('div', { class: 'file-note' }, file.oldMode && file.newMode
         ? `File mode changed from ${file.oldMode} to ${file.newMode}.`
         : file.status === 'renamed' ? 'File renamed without changes.' : 'No content changes.');
     } else if (isLarge(file)) {
       body = h('div', { class: 'file-note load-diff' },
-        h('button', { class: 'btn-link', dataset: { action: 'show-large' } }, 'Load diff'),
-        h('div', null, `Large diffs are not rendered by default (${lineCount(file)} lines).`));
+        h('button', { class: 'btn-link', dataset: { action: 'show-large' } }, file.unchanged ? 'Load file' : 'Load diff'),
+        h('div', null, `Large ${file.unchanged ? 'files' : 'diffs'} are not rendered by default (${lineCount(file)} lines).`));
     } else {
       const items = buildItems(file);
-      body = ui.view === 'split' ? splitTable(ctx, items) : unifiedTable(ctx, items);
+      if (file.unchanged) body = browseTable(ctx, items);
+      else body = ui.view === 'split' ? splitTable(ctx, items) : unifiedTable(ctx, items);
     }
     card.append(h('div', { class: 'file-body' }, body));
 
@@ -845,7 +1023,7 @@
   function renderOtherCard(threads) {
     return h('section', { class: 'file other', dataset: { path: OTHER_KEY } },
       h('div', { class: 'file-header-sticky' }, h('div', { class: 'file-header' },
-        h('span', { class: 'file-info' }, 'Conversations on files that are no longer in the diff'),
+        h('span', { class: 'file-info' }, 'Conversations on files that are not in the diff'),
         h('span', { class: 'spacer' }),
         h('button', {
           class: 'btn btn-sm btn-danger', dataset: { action: 'clear-other' },
@@ -861,7 +1039,8 @@
     const resolvedOpen = threads.filter((t) => showResolved.has(t.id)).map((t) => t.id);
     const fileState = file
       ? [file.id, isCollapsed(file), isViewed(file), forcedLarge.has(file.path), matchesFilter(file),
-        expansions.has(file.path) ? [...expansions.get(file.path).gaps] : null, !!expansions.get(file.path)?.lines]
+        expansions.has(file.path) ? [...expansions.get(file.path).gaps] : null, !!expansions.get(file.path)?.lines,
+        file.unchanged ? [file.loading, file.error, file.binary, file.tooLarge, file.lineCount] : null]
       : null;
     return JSON.stringify([ui.view, fileState, threads, eds, eds.length ? pendingCount() > 0 : null, resolvedOpen]);
   }
@@ -890,10 +1069,15 @@
   function renderFiles(force) {
     const main = $('#files');
     const byPath = threadsByPath();
-    const inDiff = new Set(diff.files.map((f) => f.path));
-    const wanted = orderedFiles.map((file) => ({ key: file.path, file, threads: byPath.get(file.path) || [] }));
-    const others = state.threads.filter((t) => !inDiff.has(t.path));
-    if (others.length) wanted.push({ key: OTHER_KEY, file: null, threads: others });
+    let wanted;
+    if (isAllMode()) {
+      wanted = selectedPath ? [{ key: selectedPath, file: fileForPath(selectedPath), threads: byPath.get(selectedPath) || [] }] : [];
+    } else {
+      const inDiff = new Set(diff.files.map((f) => f.path));
+      wanted = orderedFiles.map((file) => ({ key: file.path, file, threads: byPath.get(file.path) || [] }));
+      const others = state.threads.filter((t) => !inDiff.has(t.path));
+      if (others.length) wanted.push({ key: OTHER_KEY, file: null, threads: others });
+    }
 
     const seen = new Set();
     let prev = null;
@@ -926,11 +1110,10 @@
     }
     const empty = $('#empty-state');
     if (!wanted.length) {
-      if (!empty) {
-        main.append(h('div', { id: 'empty-state', class: 'blankslate' },
-          h('h3', null, 'No changes'),
-          h('p', null, `There is nothing to review compared to ${diff.base}.`)));
-      }
+      const [title, text] = isAllMode() ? ['No file selected', 'Pick a file in the tree.'] : ['No changes', 'There is nothing to review.'];
+      const el = h('div', { id: 'empty-state', class: 'blankslate' }, h('h3', null, title), h('p', null, text));
+      if (empty) empty.replaceWith(el);
+      else main.append(el);
     } else if (empty) {
       empty.remove();
     }
@@ -997,6 +1180,10 @@
     $('#ctx-seg').replaceChildren(...ctxChoices.map(([value, label]) => segment('set-ctx', value, label, value === ui.ctx,
       value === 100000 ? 'Show whole files' : `${value} unchanged lines around each change`)));
 
+    $('#files-seg').replaceChildren(
+      segment('set-files', 'changed', 'Changed', !isAllMode(), 'The changed files, one after another'),
+      segment('set-files', 'all', 'All', isAllMode(), 'Every file of the directory; one file at a time'));
+
     $('#view-seg').replaceChildren(
       segment('view', 'unified', 'Unified', ui.view === 'unified'),
       segment('view', 'split', 'Split', ui.view === 'split'));
@@ -1025,20 +1212,22 @@
     for (const { el } of cards.values()) {
       const head = el.querySelector(':scope > .file-header-sticky');
       if (!head || el.hidden || el.classList.contains('is-collapsed')) {
-        el.classList.remove('is-header-ending');
+        el.classList.remove('is-header-ending', 'is-stuck');
         continue;
       }
       const card = el.getBoundingClientRect();
       if (card.bottom < 0 || card.top > window.innerHeight) {
-        el.classList.remove('is-header-ending');
+        el.classList.remove('is-header-ending', 'is-stuck');
         continue;
       }
       const ending = card.top < limit && card.bottom - head.getBoundingClientRect().bottom <= 1.5;
       el.classList.toggle('is-header-ending', ending);
+      el.classList.toggle('is-stuck', card.top < limit - 0.5);
     }
   }
 
   function updateActiveFile() {
+    if (isAllMode()) return; // the tree marks the selected file instead
     const top = $('#app-bar').getBoundingClientRect().bottom + STICKY_GAP + 8;
     let current = null;
     for (const file of orderedFiles) {
@@ -1062,6 +1251,7 @@
     syncTopOffset();
     renderTree();
     renderFiles(force);
+    observeUnread();
     updateEndingHeaders();
     updateActiveFile();
   }
@@ -1083,6 +1273,29 @@
     diff = data;
     diffQuery = query;
     return true;
+  }
+
+  async function loadAllFiles() {
+    const data = await api('GET', `/api/files${allFiles ? `?known=${allFiles.hash}` : ''}`);
+    if (data.unchanged) return false;
+    allFiles = data;
+    return true;
+  }
+
+  async function setFilesMode(mode) {
+    ui.files = mode;
+    localStorage.setItem('mr.files', mode);
+    if (mode === 'all') {
+      try {
+        await loadAllFiles();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+      if (!selectedPath) selectedPath = activePath || (orderedFiles[0] && orderedFiles[0].path) || null;
+      if (selectedPath) selectFile(selectedPath);
+    }
+    renderAll({ force: true });
+    window.scrollTo({ top: 0 });
   }
 
   function noticeClaude(next) {
@@ -1124,9 +1337,10 @@
     clearTimeout(pollTimer);
     try {
       const diffChanged = !document.hidden || !diff ? await loadDiff() : false;
+      const filesChanged = isAllMode() && !document.hidden ? await loadAllFiles() : false;
       const stateChanged = await loadState();
       setBanner(null);
-      if (diffChanged || stateChanged === true) renderAll();
+      if (diffChanged || filesChanged || stateChanged === true) renderAll();
       else if (stateChanged === 'waiter') renderHeader();
     } catch (err) {
       setBanner(`Lost connection to the MeatReviewer server: ${err.message}. Run \`meatreview open\` in the repository.`);
@@ -1143,14 +1357,20 @@
     }
   }
 
-  function scrollToThread(id) {
+  async function scrollToThread(id) {
     const thread = state.threads.find((t) => t.id === id);
-    const file = thread && diff.files.find((f) => f.path === thread.path);
+    if (thread && isAllMode() && thread.path !== selectedPath) selectFile(thread.path);
+    const file = thread && fileForPath(thread.path);
     if (file && isCollapsed(file)) {
       collapsed.set(file.path, false);
       renderAll({ force: true });
     }
-    const el = document.getElementById(`thread-${id}`);
+    let el = document.getElementById(`thread-${id}`);
+    // A file opened just now is still loading its content.
+    for (let i = 0; !el && i < 20; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      el = document.getElementById(`thread-${id}`);
+    }
     if (el) {
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       el.classList.add('is-flashing');
@@ -1159,6 +1379,11 @@
   }
 
   function jumpToFile(path) {
+    if (isAllMode()) {
+      selectFile(path);
+      return;
+    }
+    selectedPath = path;
     const file = diff.files.find((f) => f.path === path);
     if (!file) return;
     const entry = cards.get(path);
@@ -1540,7 +1765,7 @@
     const action = target.dataset.action;
     if (action === 'viewed') return;
     const card = target.closest('section.file');
-    const file = card && diff.files.find((f) => f.path === card.dataset.path);
+    const file = card && fileForPath(card.dataset.path);
     const editorKey = target.dataset.editor;
 
     switch (action) {
@@ -1584,7 +1809,7 @@
       case 'clear-other': {
         const inDiff = new Set(diff.files.map((f) => f.path));
         const ids = state.threads.filter((t) => !inDiff.has(t.path)).map((t) => t.id);
-        if (!ids.length || !confirm(`Delete ${plural(ids.length, 'conversation')} on files that are no longer in the diff? This cannot be undone.`)) break;
+        if (!ids.length || !confirm(`Delete ${plural(ids.length, 'conversation')} on files that are not in the diff? This cannot be undone.`)) break;
         try {
           await api('POST', '/api/threads/delete', { ids });
           await refreshNow();
@@ -1617,11 +1842,15 @@
         break;
       case 'toggle-dir': {
         const dir = target.dataset.dir;
-        if (collapsedDirs.has(dir)) collapsedDirs.delete(dir);
+        if (isAllMode()) dirOpenAll.set(dir, target.closest('li').getAttribute('aria-expanded') !== 'true');
+        else if (collapsedDirs.has(dir)) collapsedDirs.delete(dir);
         else collapsedDirs.add(dir);
         renderTree();
         break;
       }
+      case 'set-files':
+        if (target.dataset.value !== ui.files) await setFilesMode(target.dataset.value);
+        break;
       case 'jump':
         e.preventDefault();
         jumpToFile(target.dataset.path);
@@ -1784,6 +2013,7 @@
       if (document.hidden) return;
       unseen = 0;
       if (diff) renderHeader();
+      if (state) observeUnread();
       poll();
     });
     // Saved drafts live on the server; only text typed into still-open editors can be lost.
@@ -1799,11 +2029,13 @@
     try {
       await loadDiff();
       await loadState();
+      selectedPath = localStorage.getItem(`mr.selected:${diff.root}`) || null;
+      if (isAllMode()) await loadAllFiles();
       $('#review-summary').value = localStorage.getItem(`mr.summary:${diff.root}`) || '';
       renderAll({ force: true });
       const hash = location.hash.slice(1);
       const target = hash && diff.files.find((f) => `file-${f.id}` === hash);
-      if (target) jumpToFile(target.path);
+      if (target && !isAllMode()) jumpToFile(target.path);
     } catch (err) {
       setBanner(`Failed to load the diff: ${err.message}`);
     }

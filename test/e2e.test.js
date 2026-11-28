@@ -202,3 +202,38 @@ test('terminal bridge: PTY output reaches the browser stream and browser input r
   const late = await request(info.port, 'POST', '/api/term/input', { token: info.token, body: { data: 'x' } });
   assert.equal(late.status, 409, 'no live session after the program exits');
 });
+
+test('all files mode: the directory listing and whole-file reads stay inside the repository', async (t) => {
+  const repo = tempRepo();
+  repo.write('a.txt', 'one\ntwo\n');
+  repo.write('lib/b.js', 'x\n');
+  repo.write('.gitignore', 'ignored.log\n');
+  repo.write('ignored.log', 'nope\n');
+  fs.writeFileSync(path.join(repo.dir, 'bin.dat'), Buffer.from([1, 0, 2]));
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'init');
+  repo.write('new.txt', 'fresh\n');
+  const outside = path.join(path.dirname(repo.dir), `${path.basename(repo.dir)}-outside.txt`);
+  fs.writeFileSync(outside, 'secret\n');
+  fs.symlinkSync(outside, path.join(repo.dir, 'link.txt'));
+
+  const server = spawn(process.execPath, [CLI, 'serve', '--port', '0'], { cwd: repo.dir, stdio: 'ignore' });
+  t.after(() => {
+    server.kill();
+    repo.cleanup();
+    fs.rmSync(outside, { force: true });
+  });
+  const infoFile = path.join(repo.dir, '.git', 'meatreview', 'server.json');
+  const { port, token } = await waitFor(() => fs.existsSync(infoFile) && JSON.parse(fs.readFileSync(infoFile, 'utf8')));
+
+  const listing = (await request(port, 'GET', '/api/files', { token })).json;
+  assert.deepEqual(listing.files, ['.gitignore', 'a.txt', 'bin.dat', 'lib/b.js', 'link.txt', 'new.txt']);
+  assert.equal((await request(port, 'GET', `/api/files?known=${listing.hash}`, { token })).json.unchanged, true);
+
+  const read = async (p) => request(port, 'GET', `/api/file?path=${encodeURIComponent(p)}`, { token });
+  assert.deepEqual((await read('a.txt')).json.lines, ['one', 'two']);
+  assert.equal((await read('bin.dat')).json.binary, true);
+  assert.equal((await read('link.txt')).status, 404);
+  assert.equal((await read('../' + path.basename(outside))).status, 404);
+  assert.equal((await read('lib')).status, 404);
+});
