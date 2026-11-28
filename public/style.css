@@ -147,6 +147,9 @@ code { font-family: var(--fontStack-monospace); }
 .btn-sm { height: 28px; padding: 0 8px; font-size: 12px; }
 .btn-primary { color: var(--fgColor-onEmphasis); background: var(--btn-primary-bg); border-color: var(--btn-primary-border); }
 .btn-primary:hover { background: var(--btn-primary-hover-bg); }
+/* GitHub's danger button: red text, fills red on hover. */
+.btn-danger { color: var(--fgColor-danger); }
+.btn-danger:hover { color: var(--fgColor-onEmphasis); background: var(--fgColor-danger); border-color: var(--fgColor-danger); }
 .btn-link { border: 0; background: none; padding: 0; color: var(--fgColor-accent); cursor: pointer; font-size: 12px; }
 .btn-link:hover { text-decoration: underline; }
 .btn-link.danger { color: var(--fgColor-danger); }

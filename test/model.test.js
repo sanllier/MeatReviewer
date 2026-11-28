@@ -77,6 +77,23 @@ test('only pending comments can be edited or deleted; deleting the last removes 
   assert.throws(() => model.editComment(s, c2.id, 'z'), /Only pending/);
 });
 
+test('deleteThreads drops whole conversations and their review references', () => {
+  const s = emptyState();
+  const a = thread(s);
+  const ca = model.addComment(s, a, { author: 'user', body: 'gone', pending: true });
+  const b = thread(s, { line: 5 });
+  const cb = model.addComment(s, b, { author: 'user', body: 'stays', pending: true });
+  const review = model.submitReview(s, {});
+  model.claudeReply(s, a.id, 'done');
+  assert.throws(() => model.deleteThreads(s, [a.id, 'nope']), /Unknown thread/);
+  assert.equal(s.threads.length, 2);
+  assert.equal(model.deleteThreads(s, [a.id]), 1);
+  assert.deepEqual(s.threads.map((t) => t.id), [b.id]);
+  assert.deepEqual(review.commentIds, [cb.id]);
+  assert.ok(!review.commentIds.includes(ca.id));
+  assert.throws(() => model.deleteThreads(s, []), /ids is required/);
+});
+
 test('validation rejects bad anchors and empty bodies', () => {
   const s = emptyState();
   assert.throws(() => model.createThread(s, { path: 'a', side: 'mid', line: 1 }), /side/);

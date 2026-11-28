@@ -844,7 +844,13 @@
 
   function renderOtherCard(threads) {
     return h('section', { class: 'file other', dataset: { path: OTHER_KEY } },
-      h('div', { class: 'file-header-sticky' }, h('div', { class: 'file-header' }, h('span', { class: 'file-info' }, 'Conversations on files that are no longer in the diff'))),
+      h('div', { class: 'file-header-sticky' }, h('div', { class: 'file-header' },
+        h('span', { class: 'file-info' }, 'Conversations on files that are no longer in the diff'),
+        h('span', { class: 'spacer' }),
+        h('button', {
+          class: 'btn btn-sm btn-danger', dataset: { action: 'clear-other' },
+          title: 'Delete these conversations for good',
+        }, `Clear ${plural(threads.length, 'conversation')}`))),
       h('div', { class: 'file-leftovers' }, threads.map((t) => renderThread(t, { withSnippet: true, lang: langFor(t.path) }))));
   }
 
@@ -1175,7 +1181,7 @@
     rows: 0,
     alive: false,
     exitCode: null,
-    collapsed: localStorage.getItem('mr.dock.collapsed') === '1',
+    collapsed: true, // every page load starts with the session folded; the height is remembered
     height: Number(localStorage.getItem('mr.dock.height')) || 320,
     follow: true,
     inFlight: false,
@@ -1437,7 +1443,6 @@
 
   function toggleDock() {
     dock.collapsed = !dock.collapsed;
-    localStorage.setItem('mr.dock.collapsed', dock.collapsed ? '1' : '0');
     applyDockLayout();
     if (!dock.collapsed && dock.term) dock.term.focus();
   }
@@ -1576,6 +1581,18 @@
           toast(err.message, 'error');
         }
         break;
+      case 'clear-other': {
+        const inDiff = new Set(diff.files.map((f) => f.path));
+        const ids = state.threads.filter((t) => !inDiff.has(t.path)).map((t) => t.id);
+        if (!ids.length || !confirm(`Delete ${plural(ids.length, 'conversation')} on files that are no longer in the diff? This cannot be undone.`)) break;
+        try {
+          await api('POST', '/api/threads/delete', { ids });
+          await refreshNow();
+        } catch (err) {
+          toast(err.message, 'error');
+        }
+        break;
+      }
       case 'resolve':
         try {
           await api('POST', `/api/threads/${target.dataset.thread}/resolve`, { resolved: target.dataset.value === '1' });
