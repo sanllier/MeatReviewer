@@ -1,0 +1,16 @@
+{
+  "name": "meatreviewer",
+  "version": "0.1.0",
+  "description": "Local GitHub-style review of the working tree diff, with comments delivered straight to Claude Code",
+  "private": true,
+  "license": "MIT",
+  "bin": {
+    "meatreview": "bin/meatreview.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

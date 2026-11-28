@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="mr-token" content="__MR_TOKEN__">
+  <title>MeatReviewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wght@200..900&display=swap">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" media="(prefers-color-scheme: light)">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" media="(prefers-color-scheme: dark)">
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/css/xterm.css">
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/xterm@5.5.0/lib/xterm.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/@xterm/addon-webgl@0.18.0/lib/addon-webgl.js" defer></script>
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="app-bar" id="app-bar">
+    <div class="app-header">
+      <span class="app-logo" aria-hidden="true">🥩</span>
+      <div class="app-heading">
+        <div class="app-branch"><span id="branch-name">…</span></div>
+        <div class="app-path" id="repo-path"></div>
+      </div>
+      <div class="spacer"></div>
+      <span id="listener" class="claude-status"></span>
+    </div>
+    <div class="pr-toolbar" id="toolbar">
+      <div class="toolbar-row">
+        <div class="toolbar-group">
+          <span class="toolbar-label">Diff</span>
+          <div class="SegmentedControl" id="base-seg"></div>
+        </div>
+        <div class="toolbar-group" title="Unchanged lines shown around every change (like git diff -U). Use the arrows in the diff to reveal more in a single place.">
+          <span class="toolbar-label">Context</span>
+          <div class="SegmentedControl" id="ctx-seg"></div>
+        </div>
+        <div class="toolbar-group">
+          <span class="toolbar-label">View</span>
+          <div class="SegmentedControl" id="view-seg"></div>
+        </div>
+        <div class="toolbar-group">
+          <button class="btn btn-sm" data-action="collapse-all">Collapse all</button>
+          <button class="btn btn-sm" data-action="expand-all">Expand all</button>
+        </div>
+        <div class="spacer"></div>
+        <span class="toolbar-totals" id="totals"></span>
+        <div class="review-anchor">
+          <button id="review-button" class="btn btn-sm btn-primary" data-action="review-panel">Send batch <span id="pending-count" class="Counter Counter--primary" hidden></span> <span class="dropdown-caret"></span></button>
+          <div id="review-panel" class="Popover" hidden>
+            <textarea id="review-summary" rows="4" placeholder="Message for the whole batch (optional)"></textarea>
+            <div class="form-actions">
+              <button class="btn btn-sm btn-primary" data-action="submit-review">Send batch</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div id="banner" class="flash flash-error" hidden></div>
+
+  <div class="layout" id="layout">
+    <aside class="file-tree" id="file-tree">
+      <div class="tree-filter">
+        <svg class="octicon" viewBox="0 0 16 16" width="16" height="16"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>
+        <input id="tree-filter" type="text" placeholder="Filter changed files" spellcheck="false" autocomplete="off">
+      </div>
+      <ul id="tree" class="tree" role="tree"></ul>
+      <div id="tree-note" class="tree-note"></div>
+    </aside>
+    <main id="files" class="files"></main>
+  </div>
+  <section class="dock" id="dock" aria-label="Claude session">
+    <div class="dock-resizer" id="dock-resizer" title="Drag to resize"></div>
+    <div class="dock-header" id="dock-header">
+      <button class="btn-octicon" data-action="toggle-dock" id="dock-toggle" title="Show / hide the session panel"></button>
+      <span class="dock-title">Claude session</span>
+      <span class="dock-status" id="dock-status"></span>
+      <span class="spacer"></span>
+      <span class="dock-hint" id="dock-hint"></span>
+    </div>
+    <div class="dock-body" id="dock-body">
+      <div id="term"></div>
+      <div class="dock-empty" id="dock-empty">
+        No mirrored Claude session. Start Claude through MeatReviewer in this repository:
+        <code>meatreview claude --continue</code>
+      </div>
+    </div>
+  </section>
+  <div id="toasts" class="toasts"></div>
+</body>
+</html>
