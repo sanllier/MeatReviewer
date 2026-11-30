@@ -6,7 +6,7 @@
 
 ## Установка
 
-Нужен Node 18+ и git, других зависимостей нет. Установка одной командой:
+Нужны Node 18+ и git, других зависимостей нет. Установка одной командой:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh                      # полная
@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/instal
 curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh -s -- --uninstall    # удалить
 ```
 
-Скрипт скачивает свежую версию и копирует программу в каталог скилла `~/.claude/skills/meatreview`. Обновиться можно той же командой, командой `meatreview update` или попросив Claude «обнови meatreview»: обновление ставится в том же режиме. Из клона то же самое делает `./install.sh` с теми же флагами.
+Скрипт скачивает свежую версию и копирует программу в каталог скилла `~/.claude/skills/meatreview`. Обновиться проще всего через `meatreview update` или попросив Claude «обнови meatreview»: новая версия встанет в том же режиме. Можно и повторить команду установки, но с тем же флагом, иначе режим сменится. Из клона то же самое делает `./install.sh` с теми же флагами.
 
 | | Полная | Только скилл |
 |---|---|---|
