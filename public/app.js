@@ -619,7 +619,7 @@
     return t.startLine === t.line ? `line ${s}${t.line}` : `lines ${s}${t.startLine} to ${s}${t.line}`;
   }
 
-  function renderThread(t, { withSnippet = false, lang = null } = {}) {
+  function renderThread(t, { withSnippet = false, showPath = true, lang = null } = {}) {
     const resolved = t.status === 'resolved';
     const draft = isDraftOnly(t);
     const expanded = !resolved || showResolved.has(t.id);
@@ -637,7 +637,7 @@
     // Outdated / out-of-diff conversations get a file header and the original code, like GitHub does.
     const head = withSnippet
       ? h('div', { class: 'review-thread-head' },
-        h('span', { class: 'thread-path' }, t.path),
+        showPath && h('span', { class: 'thread-path' }, t.path),
         t.outdated && h('span', { class: 'Label Label--attention', title: 'The code changed after this comment' }, 'Outdated'))
       : null;
     const range = t.startLine !== t.line || withSnippet
@@ -682,7 +682,8 @@
     return {
       file,
       lang: langFor(file.path),
-      threads: indexBy(threads.filter((t) => !t.outdated), (t) => `${t.side}:${t.line}`),
+      // Threads stay on their line even when it was edited (outdated); only lost ones go under the file.
+      threads: indexBy(threads.filter((t) => !t.detached), (t) => `${t.side}:${t.line}`),
       editors: indexBy(newEditors, (ed) => `${ed.side}:${ed.line}`),
       newEditors,
       placed: new Set(),
@@ -692,7 +693,7 @@
   function take(ctx, key) {
     const threads = ctx.threads.get(key) || [];
     for (const t of threads) ctx.placed.add(t.id);
-    return { threads, editors: ctx.editors.get(key) || [] };
+    return { threads, editors: ctx.editors.get(key) || [], lang: ctx.lang };
   }
 
   function isSelected(ctx, side, no) {
@@ -716,7 +717,8 @@
   }
 
   function attachments(items) {
-    return [items.threads.map((t) => renderThread(t)), items.editors.map(editorBox)];
+    // An outdated thread on its line shows the code as it was when commented.
+    return [items.threads.map((t) => renderThread(t, { withSnippet: !!t.outdated, showPath: false, lang: items.lang })), items.editors.map(editorBox)];
   }
 
   const hunkLabel = (hk) => `@@ -${hk.oldStart},${hk.oldLines} +${hk.newStart},${hk.newLines} @@ ${hk.section}`;

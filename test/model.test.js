@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
 const model = require('../lib/model');
-const { relocate, computeAnchorUpdates, applyAnchorUpdates } = require('../lib/anchors');
+const { relocate, findEdited, computeAnchorUpdates, applyAnchorUpdates } = require('../lib/anchors');
 const { emptyState } = require('../lib/store');
 const { tempRepo } = require('./helpers');
 
@@ -133,4 +133,39 @@ test('computeAnchorUpdates on a real working tree', (t) => {
   assert.equal(moved.outdated, false);
   assert.equal(lost.outdated, true);
   assert.equal(lost.line, 3);
+});
+
+test('findEdited keeps a line that was edited in place and gives up on a deleted one', () => {
+  const t = {
+    line: 3, origLine: 3, lineText: '    --bg: #1a1b26;',
+    snippet: [{ n: 1, s: '@media (dark) {' }, { n: 2, s: '  :root {' }, { n: 3, s: '    --bg: #1a1b26;' }],
+    after: ['    --muted: #151b23;', '  }'],
+  };
+  const edited = ['@media (dark) {', '  :root {', '    --bg: #8b0000;', '    --muted: #151b23;', '  }'];
+  assert.equal(relocate(edited, t), null);
+  assert.equal(findEdited(edited, t), 3);
+  assert.equal(findEdited(['// top', ...edited], t), 4, 'follows the edited line when it also moved');
+  const deleted = ['@media (dark) {', '  :root {', '    --muted: #151b23;', '  }'];
+  assert.equal(findEdited(deleted, t), null, 'the next line moving up is not an edit');
+  assert.equal(findEdited(['@media (light) {', '  :root {', '    --bg: red;', '    --muted: #151b23;', '  }'], t), null);
+});
+
+test('an edited line keeps its thread in place as outdated; a revert brings it back, a deletion detaches it', (t) => {
+  const repo = tempRepo();
+  t.after(repo.cleanup);
+  const s = emptyState();
+  const thread = model.createThread(s, {
+    path: 'a.css', side: 'new', line: 3, lineText: '  --bg: #1a1b26;',
+    snippet: [{ n: 1, s: ':root {' }, { n: 2, s: '  --fg: #fff;' }, { n: 3, s: '  --bg: #1a1b26;' }],
+    after: ['  --muted: #151b23;', '}'],
+  });
+  const step = (text) => {
+    repo.write('a.css', text);
+    applyAnchorUpdates(s, computeAnchorUpdates(repo.dir, s));
+    return { line: thread.line, outdated: thread.outdated, detached: thread.detached };
+  };
+  assert.deepEqual(step(':root {\n  --fg: #fff;\n  --bg: #8b0000;\n  --muted: #151b23;\n}\n'), { line: 3, outdated: true, detached: false });
+  assert.deepEqual(step('/* x */\n:root {\n  --fg: #fff;\n  --bg: red;\n  --muted: #151b23;\n}\n'), { line: 4, outdated: true, detached: false });
+  assert.deepEqual(step(':root {\n  --fg: #fff;\n  --bg: #1a1b26;\n  --muted: #151b23;\n}\n'), { line: 3, outdated: false, detached: false });
+  assert.deepEqual(step(':root {\n  --fg: #fff;\n  --muted: #151b23;\n}\n'), { line: 3, outdated: true, detached: true });
 });
