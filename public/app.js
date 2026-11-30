@@ -1477,7 +1477,10 @@
         // No WebGL: the DOM renderer stays.
       }
     }
-    dock.term.onData((data) => sendToClaude(data));
+    dock.term.onData((data) => {
+      followOnInput();
+      sendToClaude(data);
+    });
     window.meatreviewDock = dock; // debugging hook (latency probes, console inspection)
     return dock.term;
   }
@@ -1503,7 +1506,8 @@
   }
 
   // Keeps the bottom of what Claude has drawn in view: its live area (prompt box and the status line under it)
-  // is always the last non-empty rows of the screen. The cursor alone is not enough, it sits inside the prompt.
+  // is always the last non-empty rows of the screen. Blank rows under it are not content and stay out of view,
+  // and neither does the cursor count: Claude parks it in the prompt or on some empty row below.
   function lastDrawnRow() {
     const buffer = dock.term.buffer.active;
     for (let y = dock.term.rows - 1; y >= 0; y--) {
@@ -1513,17 +1517,27 @@
     return 0;
   }
 
-  function scrollDockToBottom() {
+  // The panel scroll position that puts the last drawn row (plus a little air) at the bottom edge.
+  function dockBottomTarget() {
     const body = $('#dock-body');
     const screen = $('#term .xterm-screen');
-    if (!dock.term || !screen || !dock.rows) {
-      body.scrollTop = body.scrollHeight;
-      return;
-    }
+    if (!dock.term || !screen || !dock.rows) return Math.max(0, body.scrollHeight - body.clientHeight);
     const lineHeight = screen.offsetHeight / dock.rows;
-    const anchor = Math.max(lastDrawnRow(), dock.term.buffer.active.cursorY);
-    const contentBottom = (anchor + 1.5) * lineHeight + 6; // half a line of air under the status line
-    body.scrollTop = Math.max(0, contentBottom - body.clientHeight);
+    const contentBottom = (lastDrawnRow() + 1.5) * lineHeight + 6; // half a line of air under the status line
+    return Math.max(0, Math.min(contentBottom - body.clientHeight, body.scrollHeight - body.clientHeight));
+  }
+
+  function scrollDockToBottom() {
+    $('#dock-body').scrollTop = dockBottomTarget();
+  }
+
+  // Typing brings the live area back: the browser would only scroll the hidden input (at the cursor) into view.
+  function followOnInput() {
+    dock.follow = true;
+    requestAnimationFrame(() => {
+      dock.follow = true;
+      scrollDockToBottom();
+    });
   }
 
   function renderDockStatus() {
@@ -1639,7 +1653,8 @@
     renderDockStatus();
     const body = $('#dock-body');
     body.addEventListener('scroll', () => {
-      dock.follow = body.scrollTop + body.clientHeight >= body.scrollHeight - 4;
+      // Following while the live area's bottom is in view; blank rows under it do not count as scrolled away.
+      dock.follow = body.scrollTop >= dockBottomTarget() - 4;
     });
     $('#dock-header').addEventListener('dblclick', (e) => {
       if (!e.target.closest('button')) toggleDock();
