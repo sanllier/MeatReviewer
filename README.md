@@ -1,35 +1,35 @@
 # MeatReviewer
 
-Ревью изменений Claude Code в браузере, как в GitHub PR. Ты смотришь дифф рабочего дерева, оставляешь комментарии к строкам, а Claude сразу получает их в свою сессию, правит код и отвечает в тредах.
+Review Claude Code's changes in your browser, the way you review a GitHub pull request. You read the diff of the working tree and comment on lines. Claude gets your comments in its session right away, fixes the code and answers in the threads.
 
-Всё работает локально: сервер слушает только `127.0.0.1`, состояние лежит в `.git/meatreview/` и в коммиты не попадает.
+Everything stays on your machine: the server listens on `127.0.0.1` only, and its state lives in `.git/meatreview/`, so it never ends up in a commit.
 
-## Установка
+## Installation
 
-Нужны Node 18+ и git, других зависимостей нет. Установка одной командой:
+You need Node 18+ and git; there are no other dependencies. Install with one command:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh                      # полная
-curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh -s -- --skill-only   # только скилл, в bin ничего
-curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh -s -- --uninstall    # удалить
+curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh                      # full
+curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh -s -- --skill-only   # skill only, nothing goes into bin
+curl -fsSL https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh | sh -s -- --uninstall    # remove
 ```
 
-Скрипт скачивает свежую версию и копирует программу в каталог скилла `~/.claude/skills/meatreview`. Обновиться проще всего через `meatreview update` или попросив Claude «обнови meatreview»: новая версия встанет в том же режиме. Можно и повторить команду установки, но с тем же флагом, иначе режим сменится. Из клона то же самое делает `./install.sh` с теми же флагами.
+The script downloads the latest version and copies the program into the skill directory, `~/.claude/skills/meatreview`. The easiest way to update is `meatreview update`, or ask Claude to "update meatreview": the new version is installed in the same mode. You can also rerun the install command, but with the same flag, or the mode changes. From a clone, `./install.sh` does the same and takes the same flags.
 
-| | Полная | Только скилл |
+| | Full | Skill only |
 |---|---|---|
-| Ревью в браузере, комментарии и ответы Claude | да | да |
-| Команда `meatreview` в `~/.local/bin` (должен быть в `PATH`) | да | нет |
-| Сессия Claude в браузере (`meatreview claude`, нужен `python3`) | да | нет |
+| Browser review, comments and Claude's replies | yes | yes |
+| `meatreview` command in `~/.local/bin` (must be on `PATH`) | yes | no |
+| Claude session in the browser (`meatreview claude`, needs `python3`) | yes | no |
 
-В полном режиме `~/.local/bin/meatreview` — ссылка на установленную копию. Чтобы сменить режим, запусти скрипт с другим флагом.
+In full mode, `~/.local/bin/meatreview` is a link to the installed copy. To switch modes, run the script again with the other flag.
 
-## Использование
+## Usage
 
-В Claude Code, в любом git-репозитории, скажи «открой ревью» или вызови `/meatreview`. Откроется браузер с диффом.
+In Claude Code, in any git repository, say "open review" or run `/meatreview`. A browser tab opens with the diff.
 
-- Кликни «+» у строки (Shift+клик выделяет диапазон) и напиши комментарий.
-- **Send now** отправляет комментарий сразу. **Add to batch** откладывает его в пачку, а **Send batch** отправляет всю пачку.
-- Ответы Claude появляются в тредах. Закрывать разговоры можешь только ты, Claude может лишь предложить закрыть.
+- Click "+" next to a line (Shift+click selects a range) and write a comment.
+- **Send now** sends the comment immediately. **Add to batch** holds it back, and **Send batch** sends the whole batch.
+- Claude's replies appear in the threads. Only you resolve conversations; Claude can only suggest resolving one.
 
-При полной установке запускай Claude через `meatreview claude` (или `meatreview claude --continue`) вместо `claude`. Тогда внизу страницы будет панель с консолью Claude, в которую можно писать.
+With the full install, start Claude with `meatreview claude` (or `meatreview claude --continue`) instead of `claude`. The page then shows a panel at the bottom with Claude's console, and you can type into it.
