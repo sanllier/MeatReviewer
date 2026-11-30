@@ -5,6 +5,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
+const os = require('node:os');
 const path = require('node:path');
 
 const git = require('../lib/git');
@@ -25,6 +26,8 @@ Commands:
   open [--base REF] [--no-browser]   Start the UI server for this repo (if needed) and open it
   serve [--port N]                    Run the UI server in the foreground
   stop                                Stop the UI server
+  update                              Install the latest version from GitHub (same mode and directories)
+  version                             Print the installed version
   status                              Server, listener and comment counts
   wait [--timeout SEC]                Block until a review is submitted in the UI, print it, exit
   show [--all]                        Print open threads (--all: include resolved)
@@ -99,11 +102,56 @@ async function liveServer(ctx) {
 
 const uiUrl = (info, base) => `http://127.0.0.1:${info.port}/${base ? `?base=${encodeURIComponent(base)}` : ''}`;
 
+const INSTALL_DIR = path.join(__dirname, '..');
+const INSTALLER_URL = 'https://raw.githubusercontent.com/sanllier/MeatReviewer/master/install.sh';
+
+// Stamp written by install.sh into the installed copy; a run from a clone has none.
+function installedVersion() {
+  try {
+    return fs.readFileSync(path.join(INSTALL_DIR, '.meatreview-install'), 'utf8').trim();
+  } catch {
+    return null;
+  }
+}
+
+function installInfo() {
+  const stamp = installedVersion();
+  if (!stamp) return null;
+  return Object.fromEntries(stamp.split('\n').map((line) => line.split(/=(.*)/s, 2)).filter((kv) => kv.length === 2));
+}
+
+function cmdVersion() {
+  const info = installInfo();
+  console.log(info ? `${info.version || 'unknown'} (installed ${info.installed || '?'}, ${info.mode === 'skill' ? 'skill only' : 'full'})`
+    : `running from a clone: ${INSTALL_DIR}`);
+}
+
+// Re-runs the latest installer from GitHub over this install, keeping its mode and directories.
+async function cmdUpdate() {
+  const info = installInfo();
+  if (!info) {
+    throw new Error(`${INSTALL_DIR} is a clone, not an install: update it with git pull, or install with\n`
+      + `  curl -fsSL ${INSTALLER_URL} | sh`);
+  }
+  const res = await fetch(process.env.MEATREVIEW_INSTALLER_URL || INSTALLER_URL);
+  if (!res.ok) throw new Error(`cannot download the installer: HTTP ${res.status}`);
+  const script = await res.text();
+  const mode = info.mode === 'skill' ? '--skill-only' : '--full';
+  console.log(`Updating ${info.version || 'unknown'} (${mode.slice(2)})...`);
+  const env = { ...process.env, SKILL_DIR: INSTALL_DIR, ...(info.bin_dir ? { BIN_DIR: info.bin_dir } : {}) };
+  // The installer swaps this very directory; the running process has already loaded what it needs.
+  const run = spawnSync('sh', ['-s', '--', mode], { input: script, env, stdio: ['pipe', 'inherit', 'inherit'], cwd: os.tmpdir() });
+  if (run.status !== 0) throw new Error(`the installer failed (exit ${run.status})`);
+  console.log('Review servers restart with the new version on the next `meatreview open`; '
+    + 'the skill instructions apply from the next Claude Code session.');
+}
+
 async function ensureServer(ctx) {
   const running = await liveServer(ctx);
-  if (running && running.termPort) return running;
+  if (running && running.termPort && (running.version ?? null) === installedVersion()) return running;
   if (running) {
-    // A server from an older version has no terminal bridge: replace it.
+    // A server from another install (or one without the terminal bridge) would serve this install's page
+    // with its own code: replace it.
     process.kill(running.pid, 'SIGTERM');
     await sleep(300);
   }
@@ -127,7 +175,7 @@ async function cmdServe(ctx, opts) {
   const app = createApp({ root: ctx.root, dir: ctx.dir, store: ctx.store, token, term });
   const port = await app.listen(opts.port !== undefined ? Number(opts.port) : preferredPort(ctx.root));
   const infoFile = path.join(ctx.dir, 'server.json');
-  writeJsonAtomic(infoFile, { pid: process.pid, port, termPort, token, root: ctx.root, startedAt: new Date().toISOString() });
+  writeJsonAtomic(infoFile, { pid: process.pid, port, termPort, token, version: installedVersion(), root: ctx.root, startedAt: new Date().toISOString() });
   const cleanup = () => {
     term.close();
     const info = readJson(infoFile, null);
@@ -255,6 +303,9 @@ async function main() {
     process.stdout.write(HELP);
     return;
   }
+  // These work anywhere, not only inside a git repository.
+  if (command === 'update') return cmdUpdate();
+  if (command === 'version' || command === '--version') return cmdVersion();
   const ctx = context(opts);
   switch (command) {
     case 'open': return cmdOpen(ctx, opts);

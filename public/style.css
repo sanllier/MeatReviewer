@@ -532,6 +532,7 @@ table.snippet tr.is-target td { background: var(--diff-selected-bg); }
   display: flex; flex-direction: column; background: var(--bgColor-default); color: var(--fgColor-default);
   border-top: 1px solid var(--borderColor-default); box-shadow: 0 -6px 16px rgba(1, 4, 9, 0.18);
 }
+.dock[hidden] { display: none; }
 .dock-resizer { position: absolute; top: -4px; left: 0; right: 0; height: 8px; cursor: ns-resize; z-index: 1; }
 .dock.is-collapsed .dock-resizer { display: none; }
 body.is-resizing-dock { cursor: ns-resize; user-select: none; }

@@ -1407,6 +1407,8 @@
     alive: false,
     exitCode: null,
     collapsed: true, // every page load starts with the session folded; the height is remembered
+    // A skill-only install has no `meatreview claude`, so the panel stays away unless a session shows up anyway.
+    available: document.querySelector('meta[name="mr-session-panel"]').content === '1',
     height: Number(localStorage.getItem('mr.dock.height')) || 320,
     follow: true,
     inFlight: false,
@@ -1414,12 +1416,16 @@
     scrollQueued: false,
   };
 
+  const dockShown = () => dock.available || !!dock.key;
+
   function dockHeight() {
+    if (!dockShown()) return 0;
     return dock.collapsed ? DOCK_HEADER : Math.min(Math.max(dock.height, DOCK_MIN), Math.round(window.innerHeight * 0.85));
   }
 
   function applyDockLayout() {
     document.documentElement.style.setProperty('--dock-h', `${dockHeight()}px`);
+    $('#dock').hidden = !dockShown();
     $('#dock').classList.toggle('is-collapsed', dock.collapsed);
     $('#dock-toggle').replaceChildren(icon(dock.collapsed ? 'chevron-up' : 'chevron-down'));
     fitTerm();
@@ -1605,6 +1611,7 @@
         }
       }
       renderDockStatus();
+      if (!dock.available) applyDockLayout();
     } else if (ev.type === 'out' && ev.key === dock.key && dock.term) {
       dock.term.write(decodeBase64(ev.d), queueDockScroll);
     } else if (ev.type === 'size' && ev.key === dock.key) {

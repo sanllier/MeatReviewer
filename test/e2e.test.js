@@ -237,3 +237,31 @@ test('all files mode: the directory listing and whole-file reads stay inside the
   assert.equal((await read('../' + path.basename(outside))).status, 404);
   assert.equal((await read('lib')).status, 404);
 });
+
+test('the session panel is offered only when the `meatreview` command is on PATH (full install)', async (t) => {
+  const repo = tempRepo();
+  repo.write('a.txt', 'one\n');
+  repo.git('add', '.');
+  repo.git('commit', '-qm', 'init');
+  const binDir = fs.mkdtempSync(path.join(path.dirname(repo.dir), 'meatreview-bin-'));
+  fs.symlinkSync(CLI, path.join(binDir, 'meatreview'));
+  t.after(() => {
+    repo.cleanup();
+    fs.rmSync(binDir, { recursive: true, force: true });
+  });
+  const infoFile = path.join(repo.dir, '.git', 'meatreview', 'server.json');
+  const panelFlag = async (PATH) => {
+    fs.rmSync(infoFile, { force: true });
+    const server = spawn(process.execPath, [CLI, 'serve', '--port', '0'], { cwd: repo.dir, stdio: 'ignore', env: { ...process.env, PATH } });
+    try {
+      const { port } = await waitFor(() => fs.existsSync(infoFile) && JSON.parse(fs.readFileSync(infoFile, 'utf8')));
+      const page = (await request(port, 'GET', '/')).text;
+      return /<meta name="mr-session-panel" content="(\d)">/.exec(page)[1];
+    } finally {
+      server.kill();
+      await new Promise((r) => server.once('exit', r));
+    }
+  };
+  assert.equal(await panelFlag('/usr/bin:/bin'), '0', 'skill-only install: no command on PATH, no panel');
+  assert.equal(await panelFlag(`${binDir}:/usr/bin:/bin`), '1', 'full install: the command is on PATH');
+});
