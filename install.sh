@@ -107,6 +107,7 @@ main() {
   PARENT="$(dirname "$SKILL_DIR")"
   mkdir -p "$PARENT"
   STAGE="$(mktemp -d "$PARENT/.meatreview-new.XXXXXX")"
+  chmod 755 "$STAGE" # mktemp makes it private (0700); an install directory is normally world-readable
   cp -R "$ROOT/skill/." "$STAGE/"
   cp -R "$ROOT/bin" "$ROOT/lib" "$ROOT/public" "$ROOT/package.json" "$STAGE/"
   chmod +x "$STAGE/bin/meatreview.js"
